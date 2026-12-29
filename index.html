@@ -151,10 +151,11 @@
   <div class="container">
     <header>
       <h1>💸 Contas da Casa</h1>
-      <div class="year-ctrl">
-        <select id="yearSelect"></select>
-        <button class="btn btn-primary" onclick="openModal()">+ Nova Conta</button>
-      </div>
+<div class="year-ctrl">
+  <select id="yearSelect"></select>
+  <button class="btn" type="button" onclick="startNewYear()" title="Iniciar próximo ano">+ Novo ano</button>
+  <button class="btn btn-primary" onclick="openModal()">+ Nova Conta</button>
+</div>
     </header>
 
     <div class="months" id="monthsBar"></div>
@@ -251,38 +252,78 @@
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
     const MONTHS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const now = new Date();
-    let state = {
-      ano: now.getFullYear(),
-      mes: now.getMonth() + 1,
-      person: 'todos',
-      status: 'todos',
-      contas: []
-    };
 
-    const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const BASE_YEAR = 2027;
+let availableYears = JSON.parse(localStorage.getItem('contas_anos') || '[]');
+if (!availableYears.includes(BASE_YEAR)) availableYears.push(BASE_YEAR);
+availableYears = [...new Set(availableYears)].filter(y => y >= BASE_YEAR).sort((a, b) => a - b);
 
-    function init() {
-      const yearSelect = document.getElementById('yearSelect');
-      [state.ano - 1, state.ano, state.ano + 1].forEach(y => {
-        const opt = document.createElement('option');
-        opt.value = y; opt.textContent = y;
-        if (y === state.ano) opt.selected = true;
-        yearSelect.appendChild(opt);
-      });
-      yearSelect.onchange = (e) => { state.ano = Number(e.target.value); loadContas(); };
+let state = {
+  ano: BASE_YEAR,
+  mes: 1, // Já abre em Janeiro/2027
+  person: 'todos',
+  status: 'todos',
+  contas: []
+};
 
-      renderMonths();
-      setupFilters();
+const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-      document.getElementById('fStatus').onchange = (e) => {
-        document.getElementById('dataPgtoField').style.display = e.target.value === 'pago' ? 'flex' : 'none';
-      };
+function renderYearSelect() {
+  const yearSelect = document.getElementById('yearSelect');
+  yearSelect.innerHTML = '';
+  availableYears.sort((a, b) => a - b).forEach(y => {
+    const opt = document.createElement('option');
+    opt.value = y;
+    opt.textContent = y;
+    if (y === state.ano) opt.selected = true;
+    yearSelect.appendChild(opt);
+  });
+}
 
-      document.getElementById('billForm').onsubmit = saveConta;
-      loadContas();
-    }
+function startNewYear() {
+  const nextYear = Math.max(...availableYears) + 1;
+  if (!confirm(`Iniciar o ano ${nextYear}? O histórico de ${state.ano} continuará disponível no seletor.`)) return;
 
+  availableYears.push(nextYear);
+  localStorage.setItem('contas_anos', JSON.stringify(availableYears));
+  state.ano = nextYear;
+  state.mes = 1;
+  renderYearSelect();
+  renderMonths();
+  loadContas();
+}
+
+async function syncYearsFromDb() {
+  const { data } = await sb.from('contas').select('ano').gte('ano', BASE_YEAR);
+  if (data && data.length) {
+    data.forEach(r => {
+      if (r.ano >= BASE_YEAR && !availableYears.includes(r.ano)) {
+        availableYears.push(r.ano);
+      }
+    });
+    availableYears.sort((a, b) => a - b);
+    localStorage.setItem('contas_anos', JSON.stringify(availableYears));
+    renderYearSelect();
+  }
+}
+
+function init() {
+  const yearSelect = document.getElementById('yearSelect');
+  renderYearSelect();
+  yearSelect.onchange = (e) => { state.ano = Number(e.target.value); loadContas(); };
+
+  renderMonths();
+  setupFilters();
+
+  document.getElementById('fStatus').onchange = (e) => {
+    document.getElementById('dataPgtoField').style.display = e.target.value === 'pago' ? 'flex' : 'none';
+  };
+
+  document.getElementById('billForm').onsubmit = saveConta;
+  syncYearsFromDb();
+  loadContas();
+}
+ 
     function renderMonths() {
       const bar = document.getElementById('monthsBar');
       bar.innerHTML = '';
@@ -469,7 +510,7 @@
       document.getElementById('parcelasField').style.display = t === 'parcelada' ? 'flex' : 'none';
     }
 
-    async function saveConta(e) {
+   async function saveConta(e) {
       e.preventDefault();
       const desc = document.getElementById('fDesc').value.trim();
       const valor = Number(document.getElementById('fValor').value);
@@ -479,6 +520,21 @@
       const tipo = document.getElementById('fTipo').value;
       const totalParcelas = Number(document.getElementById('fParcelas').value || 1);
       const dataPgto = status === 'pago' ? (document.getElementById('fDataPgto').value || null) : null;
+
+      // Se houver vencimento, usa o mês/ano da data de vencimento automaticamente
+      let baseAno = state.ano;
+      let baseMes = state.mes;
+      if (vencimento) {
+        const [vy, vm] = vencimento.split('-').map(Number);
+        baseAno = vy;
+        baseMes = vm;
+        if (baseAno >= BASE_YEAR && !availableYears.includes(baseAno)) {
+          availableYears.push(baseAno);
+          availableYears.sort((a, b) => a - b);
+          localStorage.setItem('contas_anos', JSON.stringify(availableYears));
+          renderYearSelect();
+        }
+      }
 
       const grupo_id = crypto.randomUUID();
       const rows = [];
@@ -491,12 +547,16 @@
       };
 
       if (tipo === 'avulsa') {
-        rows.push({ descricao: desc, valor, responsavel, ano: state.ano, mes: state.mes, vencimento, data_pagamento: dataPgto, status, tipo, grupo_id });
+        rows.push({
+          descricao: desc, valor, responsavel,
+          ano: baseAno, mes: baseMes,
+          vencimento, data_pagamento: dataPgto, status, tipo, grupo_id
+        });
       } else if (tipo === 'fixa') {
-        for (let m = state.mes; m <= 12; m++) {
-          const offset = m - state.mes;
+        for (let m = baseMes; m <= 12; m++) {
+          const offset = m - baseMes;
           rows.push({
-            descricao: desc, valor, responsavel, ano: state.ano, mes: m,
+            descricao: desc, valor, responsavel, ano: baseAno, mes: m,
             vencimento: addMonths(vencimento, offset),
             data_pagamento: offset === 0 ? dataPgto : null,
             status: offset === 0 ? status : 'pendente',
@@ -505,8 +565,8 @@
         }
       } else if (tipo === 'parcelada') {
         for (let i = 0; i < totalParcelas; i++) {
-          const totalM = (state.mes - 1) + i;
-          const anoItem = state.ano + Math.floor(totalM / 12);
+          const totalM = (baseMes - 1) + i;
+          const anoItem = baseAno + Math.floor(totalM / 12);
           const mesItem = (totalM % 12) + 1;
           rows.push({
             descricao: desc, valor, responsavel, ano: anoItem, mes: mesItem,
@@ -523,10 +583,15 @@
         alert('Erro ao salvar: ' + error.message);
         return;
       }
+
+      // Se você incluiu em outro mês/ano via vencimento, já pula para ele para você ver a conta criada
+      state.ano = baseAno;
+      state.mes = baseMes;
+      renderYearSelect();
+      renderMonths();
       closeModal();
       loadContas();
     }
-
     init();
   </script>
 </body>
