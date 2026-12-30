@@ -145,6 +145,40 @@
     }
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+    
+    .group-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 14px 0 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+}
+.cat-badge {
+  font-size: 0.7rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  margin-left: 6px;
+  font-weight: 600;
+}
+.cat-casa { background: #e0f2fe; color: #0369a1; }
+.cat-pessoal { background: #fce7f3; color: #be185d; }
+.btn-edit {
+  background: none;
+  border: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.btn-edit:hover { background: #eff6ff; }
   </style>
 </head>
 <body>
@@ -168,6 +202,11 @@
         <button class="pill" data-person="André">Só André</button>
         <button class="pill" data-person="Andrielly">Só Andrielly</button>
       </div>
+      <div class="pill-group" id="catFilter">
+  <button class="pill active" data-cat="todos">Casa + Pessoal</button>
+  <button class="pill" data-cat="casa">🏠Casa</button>
+  <button class="pill" data-cat="pessoal">👤Pessoal</button>
+</div>
       <div class="pill-group" id="statusFilter">
         <button class="pill active" data-status="todos">Todos status</button>
         <button class="pill" data-status="pendente">Pendentes</button>
@@ -182,11 +221,12 @@
   <!-- Modal Nova Conta -->
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
-      <h3>Nova Conta</h3>
+      <h3 id="modalTitle">Nova Conta</h3>
       <form id="billForm">
         <div class="field">
           <label>Descrição (ex: Aluguel, Luz, Mercado)</label>
           <input type="text" id="fDesc" required />
+          <input type="hidden" id="fId" />
         </div>
         <div class="row-2">
           <div class="field">
@@ -200,6 +240,13 @@
               <option value="Andrielly">Andrielly</option>
             </select>
           </div>
+          <div class="field">
+  <label>Categoria</label>
+  <select id="fCat">
+    <option value="casa">🏠 Conta da casa (aluguel, luz, água, mercado...)</option>
+    <option value="pessoal">👤 Conta pessoal (pizza, lazer, roupas...)</option>
+  </select>
+</div>
         </div>
         <div class="row-2">
           <div class="field">
@@ -215,7 +262,7 @@
             </select>
           </div>
         </div>
-        <div class="row-2">
+        <div class="row-2" id="tipoRow">
           <div class="field">
             <label>Tipo</label>
             <select id="fTipo" onchange="toggleParcelas()">
@@ -260,12 +307,12 @@ availableYears = [...new Set(availableYears)].filter(y => y >= BASE_YEAR).sort((
 
 let state = {
   ano: BASE_YEAR,
-  mes: 1, // Já abre em Janeiro/2027
+  mes: 1,
   person: 'todos',
+  cat: 'todos',
   status: 'todos',
   contas: []
 };
-
 const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function renderYearSelect() {
@@ -354,6 +401,14 @@ function init() {
           render();
         };
       });
+      document.querySelectorAll('#catFilter .pill').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#catFilter .pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.cat = btn.dataset.cat;
+    render();
+  };
+});
     }
 
     async function loadContas() {
@@ -374,40 +429,92 @@ function init() {
       render();
     }
 
-    function render() {
-      renderSummary();
-      const boards = document.getElementById('boards');
-      boards.innerHTML = '';
+function render() {
+  renderSummary();
+  const boards = document.getElementById('boards');
+  boards.innerHTML = '';
 
-      const people = state.person === 'todos' ? ['André', 'Andrielly'] : [state.person];
-      boards.className = people.length === 1 ? 'boards single' : 'boards';
+  const people = state.person === 'todos' ? ['André', 'Andrielly'] : [state.person];
+  boards.className = people.length === 1 ? 'boards single' : 'boards';
 
-      people.forEach(person => {
-        const items = state.contas.filter(c =>
-          c.responsavel === person &&
-          (state.status === 'todos' || c.status === state.status)
-        );
-        const total = items.filter(c => c.status !== 'nao_vai_pagar').reduce((s, c) => s + Number(c.valor), 0);
+  people.forEach(person => {
+    const items = state.contas.filter(c =>
+      c.responsavel === person &&
+      (state.status === 'todos' || c.status === state.status) &&
+      (state.cat === 'todos' || (c.categoria || 'casa') === state.cat)
+    );
+    const total = items.filter(c => c.status !== 'nao_vai_pagar').reduce((s, c) => s + Number(c.valor), 0);
 
-        const col = document.createElement('div');
-        col.className = 'card';
-        col.innerHTML = `
-          <div class="board-header ${person.toLowerCase()}">
-            <h2>${person}</h2>
-            <strong>${brl(total)}</strong>
-          </div>
-          <div id="list-${person}"></div>
-        `;
-        const listEl = col.querySelector(`#list-${person}`);
+    const col = document.createElement('div');
+    col.className = 'card';
+    col.innerHTML = `
+      <div class="board-header ${person.toLowerCase()}">
+        <h2>${person}</h2>
+        <strong>${brl(total)}</strong>
+      </div>
+      <div id="list-${person}"></div>
+    `;
+    const listEl = col.querySelector(`#list-${person}`);
 
-        if (items.length === 0) {
-          listEl.innerHTML = '<div class="empty">Nenhuma conta neste filtro.</div>';
-        } else {
-          items.forEach(c => listEl.appendChild(createBillCard(c)));
-        }
-        boards.appendChild(col);
-      });
+    if (items.length === 0) {
+      listEl.innerHTML = '<div class="empty">Nenhuma conta neste filtro.</div>';
+    } else {
+      const casaItems = items.filter(c => (c.categoria || 'casa') === 'casa');
+      const pessoalItems = items.filter(c => c.categoria === 'pessoal');
+
+      if (casaItems.length > 0 && (state.cat === 'todos' || state.cat === 'casa')) {
+        const subCasa = casaItems.filter(c => c.status !== 'nao_vai_pagar').reduce((s, c) => s + Number(c.valor), 0);
+        const h = document.createElement('div');
+        h.className = 'group-title';
+        h.innerHTML = `<span>🏠 Conta da casa</span><span>${brl(subCasa)}</span>`;
+        listEl.appendChild(h);
+        casaItems.forEach(c => listEl.appendChild(createBillCard(c)));
+      }
+
+      if (pessoalItems.length > 0 && (state.cat === 'todos' || state.cat === 'pessoal')) {
+        const subPessoal = pessoalItems.filter(c => c.status !== 'nao_vai_pagar').reduce((s, c) => s + Number(c.valor), 0);
+        const h = document.createElement('div');
+        h.className = 'group-title';
+        h.innerHTML = `<span>👤 Conta pessoal</span><span>${brl(subPessoal)}</span>`;
+        listEl.appendChild(h);
+        pessoalItems.forEach(c => listEl.appendChild(createBillCard(c)));
+      }
     }
+    boards.appendChild(col);
+  });
+}
+
+function createBillCard(c) {
+  const el = document.createElement('div');
+  el.className = `bill-item status-${c.status}`;
+
+  let tag = '';
+  if (c.tipo === 'fixa') tag = '<span class="bill-tag">Fixa</span>';
+  if (c.tipo === 'parcelada' && c.parcela_atual) {
+    tag = `<span class="bill-tag">${c.parcela_atual}/${c.total_parcelas}</span>`;
+  }
+
+  const vencStr = c.vencimento ? c.vencimento.split('-').reverse().join('/') : '—';
+
+  el.innerHTML = `
+    <div class="bill-top">
+      <div class="bill-desc">${c.descricao}${tag}</div>
+      <div class="bill-val">${brl(c.valor)}</div>
+    </div>
+    <div class="bill-meta">
+      <select onchange="updateStatus('${c.id}', this.value)">
+        <option value="pendente" ${c.status === 'pendente' ? 'selected' : ''}>⏳ Pendente</option>
+        <option value="pago" ${c.status === 'pago' ? 'selected' : ''}>✅ Pago</option>
+        <option value="nao_vai_pagar" ${c.status === 'nao_vai_pagar' ? 'selected' : ''}>🚫 Não vai pagar</option>
+      </select>
+      <span>Venc: ${vencStr}</span>
+      <label>Pgto: <input type="date" value="${c.data_pagamento || ''}" onchange="updateDataPgto('${c.id}', this.value)" /></label>
+      <button class="btn-edit" onclick="editConta('${c.id}')" title="Editar">Editar</button>
+      <button class="btn-del" onclick="deleteConta('${c.id}')" title="Excluir">Excluir</button>
+    </div>
+  `;
+  return el;
+}
 
     function renderSummary() {
       const calc = (arr) => ({
@@ -439,37 +546,6 @@ function init() {
       `;
     }
 
-    function createBillCard(c) {
-      const el = document.createElement('div');
-      el.className = `bill-item status-${c.status}`;
-
-      let tag = '';
-      if (c.tipo === 'fixa') tag = '<span class="bill-tag">Fixa</span>';
-      if (c.tipo === 'parcelada' && c.parcela_atual) {
-        tag = `<span class="bill-tag">${c.parcela_atual}/${c.total_parcelas}</span>`;
-      }
-
-      const vencStr = c.vencimento ? c.vencimento.split('-').reverse().join('/') : '—';
-
-      el.innerHTML = `
-        <div class="bill-top">
-          <div class="bill-desc">${c.descricao}${tag}</div>
-          <div class="bill-val">${brl(c.valor)}</div>
-        </div>
-        <div class="bill-meta">
-          <select onchange="updateStatus('${c.id}', this.value)">
-            <option value="pendente" ${c.status === 'pendente' ? 'selected' : ''}>⏳ Pendente</option>
-            <option value="pago" ${c.status === 'pago' ? 'selected' : ''}>✅ Pago</option>
-            <option value="nao_vai_pagar" ${c.status === 'nao_vai_pagar' ? 'selected' : ''}>🚫 Não vai pagar</option>
-          </select>
-          <span>Venc: ${vencStr}</span>
-          <label>Pgto: <input type="date" value="${c.data_pagamento || ''}" onchange="updateDataPgto('${c.id}', this.value)" /></label>
-          <button class="btn-del" onclick="deleteConta('${c.id}')" title="Excluir">Excluir</button>
-        </div>
-      `;
-      return el;
-    }
-
     async function updateStatus(id, status) {
       const payload = { status };
       if (status === 'pago') {
@@ -496,12 +572,36 @@ function init() {
       loadContas();
     }
 
+   
     function openModal() {
-      document.getElementById('billForm').reset();
-      document.getElementById('parcelasField').style.display = 'none';
-      document.getElementById('dataPgtoField').style.display = 'none';
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
+  document.getElementById('billForm').reset();
+  document.getElementById('fId').value = '';
+  document.getElementById('fCat').value = 'casa';
+  document.getElementById('modalTitle').textContent = 'Nova Conta';
+  document.getElementById('tipoRow').style.display = 'grid';
+  document.getElementById('parcelasField').style.display = 'none';
+  document.getElementById('dataPgtoField').style.display = 'none';
+  document.getElementById('modalBackdrop').classList.add('open');
+}
+
+function editConta(id) {
+  const c = state.contas.find(x => x.id === id);
+  if (!c) return;
+
+  document.getElementById('fId').value = c.id;
+  document.getElementById('fDesc').value = c.descricao;
+  document.getElementById('fValor').value = c.valor;
+  document.getElementById('fResp').value = c.responsavel;
+  document.getElementById('fCat').value = c.categoria || 'casa';
+  document.getElementById('fVenc').value = c.vencimento || '';
+  document.getElementById('fStatus').value = c.status;
+  document.getElementById('fDataPgto').value = c.data_pagamento || '';
+  document.getElementById('dataPgtoField').style.display = c.status === 'pago' ? 'flex' : 'none';
+
+  document.getElementById('modalTitle').textContent = 'Editar Conta do Mês';
+  document.getElementById('tipoRow').style.display = 'none';
+  document.getElementById('modalBackdrop').classList.add('open');
+}
     function closeModal() {
       document.getElementById('modalBackdrop').classList.remove('open');
     }
@@ -521,6 +621,7 @@ function init() {
       const totalParcelas = Number(document.getElementById('fParcelas').value || 1);
       const dataPgto = status === 'pago' ? (document.getElementById('fDataPgto').value || null) : null;
 
+
       // Se houver vencimento, usa o mês/ano da data de vencimento automaticamente
       let baseAno = state.ano;
       let baseMes = state.mes;
@@ -535,6 +636,39 @@ function init() {
           renderYearSelect();
         }
       }
+
+      const editId = document.getElementById('fId').value;
+      const categoria = document.getElementById('fCat').value;
+     
+if (editId) {
+  const { error } = await sb
+    .from('contas')
+    .update({
+      descricao: desc,
+      valor,
+      responsavel,
+      categoria,
+      ano: baseAno,
+      mes: baseMes,
+      vencimento,
+      data_pagamento: dataPgto,
+      status
+    })
+    .eq('id', editId);
+
+  if (error) {
+    alert('Erro ao atualizar: ' + error.message);
+    return;
+  }
+
+  state.ano = baseAno;
+  state.mes = baseMes;
+  renderYearSelect();
+  renderMonths();
+  closeModal();
+  loadContas();
+  return;
+}
 
       const grupo_id = crypto.randomUUID();
       const rows = [];
